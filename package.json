@@ -9,6 +9,7 @@
   "scripts": {
     "backend:dev": "npm run dev --workspace=backend",
     "frontend:dev": "npm run dev --workspace=frontend",
+    "build": "npm run build --workspace=frontend",
     "migrate": "npm run migrate --workspace=backend",
     "dev": "concurrently \"npm run backend:dev\" \"npm run frontend:dev\""
   },
