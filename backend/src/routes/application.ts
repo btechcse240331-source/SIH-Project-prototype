@@ -6,7 +6,7 @@ const router = Router();
 
 // POST /api/applications (Citizen submits a new application)
 router.post('/', verifyJWT, async (req: AuthenticatedRequest, res: Response) => {
-  const { serviceName, departmentId } = req.body;
+  const { serviceName, departmentId, payload } = req.body;
   const citizenId = req.citizen?.citizen_id;
 
   if (!citizenId) {
@@ -30,10 +30,10 @@ router.post('/', verifyJWT, async (req: AuthenticatedRequest, res: Response) => 
       return res.status(404).json({ error: 'Department not found' });
     }
 
-    // Insert new application
+    // Insert new application with payload JSON
     const [result]: any = await pool.query(
-      'INSERT INTO applications (citizen_id, department_id, service_name, status) VALUES (?, ?, ?, ?)',
-      [citizenId, departmentId, serviceName, 'submitted']
+      'INSERT INTO applications (citizen_id, department_id, service_name, status, payload) VALUES (?, ?, ?, ?, ?)',
+      [citizenId, departmentId, serviceName, 'submitted', payload ? JSON.stringify(payload) : null]
     );
 
     // Log to audit log
@@ -54,7 +54,8 @@ router.post('/', verifyJWT, async (req: AuthenticatedRequest, res: Response) => 
       citizen_id: citizenId,
       department_id: departmentId,
       service_name: serviceName,
-      status: 'submitted'
+      status: 'submitted',
+      payload
     });
 
   } catch (error: any) {
@@ -75,7 +76,7 @@ router.get('/:citizenId', verifyJWT, async (req: AuthenticatedRequest, res: Resp
     const pool = getPool();
 
     const [applications]: any = await pool.query(
-      `SELECT a.application_id, a.service_name, a.status, a.created_at, a.updated_at, 
+      `SELECT a.application_id, a.service_name, a.status, a.created_at, a.updated_at, a.payload,
               d.name as department_name, d.code as department_code 
        FROM applications a 
        JOIN departments d ON a.department_id = d.department_id 

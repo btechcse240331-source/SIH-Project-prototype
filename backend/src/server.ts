@@ -20,6 +20,7 @@ import dependencyRouter from './routes/dependency.js';
 import onboardingRouter from './routes/onboarding.js';
 import publicRouter from './routes/public.js';
 import lifeEventRouter from './routes/lifeEvent.js';
+import interopRouter from './routes/interop.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { registerMapping } from './adapters/index.js';
 
@@ -54,6 +55,7 @@ app.use('/api/dependencies', dependencyRouter);
 app.use('/api/onboarding', onboardingRouter);
 app.use('/api/public', publicRouter);
 app.use('/api/life-events', lifeEventRouter);
+app.use('/api/interop', interopRouter);
 
 // Health Check Route
 app.get('/api/health', async (req, res) => {

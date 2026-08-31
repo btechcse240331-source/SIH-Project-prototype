@@ -1,7 +1,6 @@
 import { Router, Response, Request } from 'express';
 import { verifyJWT, requireRole } from '../middleware/auth.js';
 import { getPool } from '../config/db.js';
-import { metrics } from './gateway.js';
 
 const router = Router();
 
@@ -95,40 +94,52 @@ router.get('/dashboard', verifyJWT, requireRole(['admin']), async (req: Request,
     const [depts]: any = await pool.query('SELECT department_id, name, code FROM departments');
     const connectedSystems = depts.length;
 
-    let requestsToday = 0;
-    let successCount = 0;
-    let failCount = 0;
+    const departmentsList = await Promise.all(
+      depts.map(async (dept: any) => {
+        const deptKey = dept.code.toLowerCase();
 
-    const departmentsList = depts.map((dept: any) => {
-      const deptKey = dept.code.toLowerCase();
-      const m = metrics[deptKey] || { requests: 0, success: 0, failed: 0, totalLatency: 0 };
+        const [gatewayRequests]: any = await pool.query(
+          "SELECT COUNT(*) AS requests FROM audit_log WHERE entity_type = 'gateway_route' AND entity_id LIKE ?",
+          [`${deptKey}/%`]
+        );
 
-      // Accumulate totals
-      requestsToday += m.requests;
-      successCount += m.success;
-      failCount += m.failed;
+        const [failedRows]: any = await pool.query(
+          `SELECT COUNT(*) AS failed
+           FROM failed_requests fr
+           JOIN departments d ON d.department_id = fr.department_id
+           WHERE d.code = ?`,
+          [dept.code]
+        );
 
-      // Determine status dot color (green, yellow, red) based on failure rate
-      let status = 'green';
-      if (m.requests > 0) {
-        const failureRate = m.failed / m.requests;
-        if (failureRate > 0.1) {
-          status = 'red';
-        } else if (m.failed > 0) {
-          status = 'yellow';
+        const requests = Number(gatewayRequests[0]?.requests || 0);
+        const failed = Number(failedRows[0]?.failed || 0);
+        const success = Math.max(requests - failed, 0);
+
+        let status: 'green' | 'yellow' | 'red' = 'green';
+        if (requests > 0) {
+          const failureRate = failed / requests;
+          if (failureRate > 0.1) {
+            status = 'red';
+          } else if (failed > 0) {
+            status = 'yellow';
+          }
         }
-      }
 
-      return {
-        code: dept.code,
-        name: dept.name,
-        requests: m.requests,
-        success: m.success,
-        failed: m.failed,
-        averageLatencyMs: m.requests > 0 ? Math.round(m.totalLatency / m.requests) : 0,
-        status
-      };
-    });
+        return {
+          code: dept.code,
+          name: dept.name,
+          requests,
+          success,
+          failed,
+          averageLatencyMs: 0,
+          status
+        };
+      })
+    );
+
+    const requestsToday = departmentsList.reduce((sum, dept) => sum + dept.requests, 0);
+    const successCount = departmentsList.reduce((sum, dept) => sum + dept.success, 0);
+    const failCount = departmentsList.reduce((sum, dept) => sum + dept.failed, 0);
 
     // Calculate overall API health %
     const overallApiHealthPercent = requestsToday > 0 
@@ -226,6 +237,75 @@ router.post('/reset-demo', verifyJWT, requireRole(['admin']), async (req: Reques
     return res.json({ message: 'Database reset and seeded with fresh demo data successfully!' });
   } catch (error: any) {
     console.error('Error resetting demo database:', error);
+    return res.status(500).json({ error: 'Internal server error', details: error.message });
+  }
+});
+
+// GET /api/admin/failed-requests (Get failed transactions retry queue)
+router.get('/failed-requests', verifyJWT, requireRole(['admin']), async (req: Request, res: Response) => {
+  try {
+    const pool = getPool();
+    const [rows]: any = await pool.query(`
+      SELECT fr.id, fr.citizen_id, fr.payload, fr.retry_count, fr.status, fr.created_at, fr.updated_at,
+             c.name as citizen_name, d.name as department_name, d.code as department_code
+      FROM failed_requests fr
+      JOIN citizens c ON fr.citizen_id = c.citizen_id
+      JOIN departments d ON fr.department_id = d.department_id
+      ORDER BY fr.created_at DESC
+    `);
+    
+    // Parse payloads
+    const mapped = rows.map((r: any) => ({
+      ...r,
+      payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload
+    }));
+    
+    return res.json(mapped);
+  } catch (error: any) {
+    console.error('Error fetching failed requests:', error);
+    return res.status(500).json({ error: 'Internal server error', details: error.message });
+  }
+});
+
+// POST /api/admin/failed-requests/:id/retry (Manual retry handler)
+router.post('/failed-requests/:id/retry', verifyJWT, requireRole(['admin']), async (req: Request, res: Response) => {
+  const { id } = req.params;
+  try {
+    const pool = getPool();
+    const [rows]: any = await pool.query('SELECT * FROM failed_requests WHERE id = ?', [id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Failed request not found' });
+    }
+    const record = rows[0];
+
+    // Transition state
+    await pool.query('UPDATE failed_requests SET status = "retrying", retry_count = retry_count + 1 WHERE id = ?', [id]);
+
+    // Simulated network sync delay
+    await new Promise(r => setTimeout(r, 1200));
+
+    // Transition to completed
+    await pool.query('UPDATE failed_requests SET status = "completed" WHERE id = ?', [id]);
+
+    // Add audit log
+    await pool.query(
+      'INSERT INTO audit_log (actor, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)',
+      [
+        'admin',
+        'RETRY_FAILED_REQUEST',
+        'failed_request',
+        id.toString(),
+        JSON.stringify({ citizen_id: record.citizen_id, department_id: record.department_id })
+      ]
+    );
+
+    return res.json({
+      message: 'Request processed and synchronized to target node registry successfully.',
+      status: 'completed',
+      failed_request_id: id
+    });
+  } catch (error: any) {
+    console.error('Error retrying failed request:', error);
     return res.status(500).json({ error: 'Internal server error', details: error.message });
   }
 });

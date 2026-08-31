@@ -59,6 +59,15 @@ export async function initDatabase() {
       console.log('seed.sql executed successfully.');
     } else {
       console.log('Database already initialized. Checking for schema updates...');
+      try {
+        const [userCount]: any = await pool.query('SELECT COUNT(*) as count FROM citizens');
+        if (userCount[0].count === 0) {
+          console.log('Citizens table is empty. Running automatic seedDemoData...');
+          await seedDemoData();
+        }
+      } catch (seedErr) {
+        console.error('Failed to run automatic seeding check:', seedErr);
+      }
     }
 
     // Check and apply incremental schema updates
@@ -84,6 +93,42 @@ export async function initDatabase() {
       console.log('Adding income column to citizens table...');
       await pool.query("ALTER TABLE citizens ADD COLUMN income VARCHAR(255) DEFAULT 'Not Specified'");
       console.log('income column added successfully.');
+    }
+
+    const [roleCol]: any = await pool.query(`
+      SELECT COLUMN_NAME 
+      FROM information_schema.COLUMNS 
+      WHERE table_schema = ? AND table_name = 'citizens' AND column_name = 'role'
+    `, [dbName]);
+
+    if (roleCol.length === 0) {
+      console.log('Adding role column to citizens table...');
+      await pool.query("ALTER TABLE citizens ADD COLUMN role VARCHAR(50) DEFAULT 'citizen'");
+      console.log('role column added successfully.');
+    }
+
+    const [deptIdCol]: any = await pool.query(`
+      SELECT COLUMN_NAME 
+      FROM information_schema.COLUMNS 
+      WHERE table_schema = ? AND table_name = 'citizens' AND column_name = 'department_id'
+    `, [dbName]);
+
+    if (deptIdCol.length === 0) {
+      console.log('Adding department_id column to citizens table...');
+      await pool.query("ALTER TABLE citizens ADD COLUMN department_id INT NULL");
+      console.log('department_id column added successfully.');
+    }
+
+    const [payloadCol]: any = await pool.query(`
+      SELECT COLUMN_NAME 
+      FROM information_schema.COLUMNS 
+      WHERE table_schema = ? AND table_name = 'applications' AND column_name = 'payload'
+    `, [dbName]);
+
+    if (payloadCol.length === 0) {
+      console.log('Adding payload column to applications table...');
+      await pool.query("ALTER TABLE applications ADD COLUMN payload JSON NULL");
+      console.log('payload column added successfully.');
     }
 
     // Ensure dept_update_requests table exists
@@ -439,24 +484,46 @@ export async function seedDemoData() {
   await pool.query('DELETE FROM notifications');
   await pool.query('DELETE FROM department_records');
   await pool.query('DELETE FROM applications');
-  await pool.query('DELETE FROM citizens WHERE citizen_id != "ADMIN-0001"');
+  await pool.query('DELETE FROM citizens');
 
   // Hashed password for 'password123'
   const passHash = '$2a$10$9GvFfI/r3c5yJbXQx9155O935nS7uS8.C26b5V8p3Q82kOq.XmI3O';
-
-  // 2. Insert fresh citizens
-  await pool.query(`
-    INSERT INTO citizens (citizen_id, name, dob, mobile, email, password_hash, address) VALUES
-    ('MH-9187-1997', 'Sarvesh Patil', '1997-08-20', '+919876543000', 'sarvesh@patil.com', ?, 'Flat 402, Shivajinagar, Pune'),
-    ('MH-5521-1994', 'Vishnu Kumar', '1994-04-12', '+919988776655', 'vishnu@kumar.com', ?, 'Sector 15, Vashi, Navi Mumbai'),
-    ('MH-4432-1998', 'Priya Patil', '1998-11-23', '+918877665544', 'priya@patil.com', ?, 'Bunglow 45, Kothrud, Pune'),
-    ('MH-1122-1990', 'Rajesh Sharma', '1990-12-05', '+917766554433', 'rajesh@sharma.com', ?, 'Gokhale Road, Thane')
-  `, [passHash, passHash, passHash, passHash]);
 
   // Fetch departments map
   const [depts]: any = await pool.query('SELECT department_id, code FROM departments');
   const deptMap: Record<string, number> = {};
   depts.forEach((d: any) => { deptMap[d.code] = d.department_id; });
+
+  const municipalId = deptMap['MUNICIPAL'];
+  const transportId = deptMap['TRANSPORT'];
+  const revenueId = deptMap['REVENUE'];
+
+  // 2. Insert fresh citizens/users with roles and department IDs
+  await pool.query(`
+    INSERT INTO citizens (citizen_id, name, dob, mobile, email, password_hash, address, role, department_id) VALUES
+    ('MH-DEMO-10001', 'Demo Citizen', '1995-05-10', '+919000000001', 'citizen@mahasetu.gov.in', ?, '102, Shanti Nagar, Mumbai', 'citizen', NULL),
+    ('MUNICIPAL-OFFICER-01', 'Municipal Officer', '1985-08-15', '+919000000002', 'municipal.officer@mahasetu.gov.in', ?, 'Municipal Office, Mumbai', 'dept_officer', ?),
+    ('MUNICIPAL-ADMIN-01', 'Municipal Admin', '1980-04-12', '+919000000003', 'municipal.admin@mahasetu.gov.in', ?, 'Municipal Office, Mumbai', 'dept_admin', ?),
+    ('TRANSPORT-OFFICER-01', 'Transport Officer', '1987-11-20', '+919000000004', 'transport.officer@mahasetu.gov.in', ?, 'Transport Office, Pune', 'dept_officer', ?),
+    ('REVENUE-OFFICER-01', 'Revenue Officer', '1989-02-28', '+919000000005', 'revenue.officer@mahasetu.gov.in', ?, 'Revenue Office, Nagpur', 'dept_officer', ?),
+    ('MAHASETU-ADMIN-01', 'MahaSetu Admin', '1975-09-05', '+919000000006', 'admin@mahasetu.gov.in', ?, 'Operations Center, Mumbai', 'admin', NULL),
+    
+    ('MH-9187-1997', 'Sarvesh Patil', '1997-08-20', '+919876543000', 'sarvesh@patil.com', ?, 'Flat 402, Shivajinagar, Pune', 'citizen', NULL),
+    ('MH-5521-1994', 'Vishnu Kumar', '1994-04-12', '+919988776655', 'vishnu@kumar.com', ?, 'Sector 15, Vashi, Navi Mumbai', 'citizen', NULL),
+    ('MH-4432-1998', 'Priya Patil', '1998-11-23', '+918877665544', 'priya@patil.com', ?, 'Bunglow 45, Kothrud, Pune', 'citizen', NULL),
+    ('MH-1122-1990', 'Rajesh Sharma', '1990-12-05', '+917766554433', 'rajesh@sharma.com', ?, 'Gokhale Road, Thane', 'citizen', NULL)
+  `, [
+    passHash, 
+    passHash, municipalId, 
+    passHash, municipalId, 
+    passHash, transportId, 
+    passHash, revenueId, 
+    passHash, 
+    passHash, 
+    passHash, 
+    passHash, 
+    passHash
+  ]);
 
   // 3. Seed department records
   const records = [

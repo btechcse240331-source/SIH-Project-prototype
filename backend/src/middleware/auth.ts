@@ -5,6 +5,7 @@ export interface AuthenticatedRequest extends Request {
   citizen?: {
     citizen_id: string;
     role: string;
+    department_id?: number | null;
   };
 }
 
@@ -18,10 +19,11 @@ export function verifyJWT(req: AuthenticatedRequest, res: Response, next: NextFu
   const jwtSecret = process.env.JWT_SECRET || 'mahasetu_secret_key_123';
 
   try {
-    const decoded = jwt.verify(token, jwtSecret) as { citizen_id: string; role: string };
+    const decoded = jwt.verify(token, jwtSecret) as { citizen_id: string; role: string; department_id?: number | null };
     req.citizen = {
       citizen_id: decoded.citizen_id,
       role: decoded.role,
+      department_id: decoded.department_id || null
     };
     next();
   } catch (error) {

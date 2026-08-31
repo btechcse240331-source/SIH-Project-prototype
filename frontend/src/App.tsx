@@ -16,6 +16,8 @@ import ConsentLedger from './pages/ConsentLedger';
 import Onboarding from './pages/Onboarding';
 import Scorecard from './pages/Scorecard';
 import LifeEvents from './pages/LifeEvents';
+import Officer from './pages/Officer';
+import Services from './pages/Services';
 
 // Route guards
 function ProtectedRoute({ children, allowedRoles }: { children: ReactNode; allowedRoles?: string[] }) {
@@ -34,6 +36,9 @@ function ProtectedRoute({ children, allowedRoles }: { children: ReactNode; allow
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
+    if (user.role === 'dept_officer' || user.role === 'dept_admin') {
+      return <Navigate to="/officer" replace />;
+    }
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -41,7 +46,7 @@ function ProtectedRoute({ children, allowedRoles }: { children: ReactNode; allow
 }
 
 function PublicRoute({ children }: { children: ReactNode }) {
-  const { isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, loading } = useAuth();
 
   if (loading) {
     return (
@@ -51,7 +56,10 @@ function PublicRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  if (isAuthenticated) {
+  if (isAuthenticated && user) {
+    if (user.role === 'dept_officer' || user.role === 'dept_admin') {
+      return <Navigate to="/officer" replace />;
+    }
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -59,6 +67,8 @@ function PublicRoute({ children }: { children: ReactNode }) {
 }
 
 function AppRoutes() {
+  const { user } = useAuth();
+
   return (
     <BrowserRouter>
       <Routes>
@@ -86,6 +96,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute allowedRoles={['citizen', 'admin']}>
               <Dashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/services"
+          element={
+            <ProtectedRoute allowedRoles={['citizen', 'admin']}>
+              <Services />
             </ProtectedRoute>
           }
         />
@@ -129,7 +147,7 @@ function AppRoutes() {
             </ProtectedRoute>
           }
         />
-         <Route
+        <Route
           path="/consent-ledger"
           element={
             <ProtectedRoute allowedRoles={['citizen', 'admin']}>
@@ -150,6 +168,16 @@ function AppRoutes() {
           element={
             <ProtectedRoute allowedRoles={['citizen', 'admin']}>
               <LifeEvents />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Protected Officer Routes */}
+        <Route
+          path="/officer"
+          element={
+            <ProtectedRoute allowedRoles={['dept_officer', 'dept_admin', 'admin']}>
+              <Officer />
             </ProtectedRoute>
           }
         />
@@ -181,8 +209,26 @@ function AppRoutes() {
         />
 
         {/* Fallbacks */}
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route 
+          path="/" 
+          element={
+            user && (user.role === 'dept_officer' || user.role === 'dept_admin') ? (
+              <Navigate to="/officer" replace />
+            ) : (
+              <Navigate to="/dashboard" replace />
+            )
+          } 
+        />
+        <Route 
+          path="*" 
+          element={
+            user && (user.role === 'dept_officer' || user.role === 'dept_admin') ? (
+              <Navigate to="/officer" replace />
+            ) : (
+              <Navigate to="/dashboard" replace />
+            )
+          } 
+        />
       </Routes>
     </BrowserRouter>
   );
